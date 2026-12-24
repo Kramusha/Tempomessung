@@ -23,11 +23,14 @@ Ordner muss `Tempomessung` heissen (bei "Download ZIP" umbenennen).
 2. `http://192.168.4.1` oeffnen. Dabei wird die Uhrzeit vom Handy uebernommen.
 3. "CSV herunterladen".
 
+Die Seite zeigt ausserdem die Live-Werte, Statistik (Anzahl, Durchschnitt, Maximum, V85) und die letzten 10 Messungen.
+Mindesttempo, Richtung und Empfindlichkeit sind dort einstellbar. "Alle Messdaten loeschen" entfernt die CSV von der SD-Karte.
+
 Ohne DS3231 ist die Uhrzeit nach jedem Stromausfall weg, bis die Seite wieder geoeffnet wurde.
 Messungen ohne Uhrzeit stehen als "unbekannt" in der CSV.
 
 ## Speichern
 
-Ein Eintrag pro Fahrzeug (Spitzenwert ueber 15 km/h), zuerst im RAM (der Flash wird geschont), alle 15 Minuten auf die SD-Karte.
+Ein Eintrag pro Fahrzeug (Spitzenwert ueber dem Mindesttempo, Standard 15 km/h), zuerst im RAM (der Flash wird geschont), alle 15 Minuten auf die SD-Karte.
 Bei Stromausfall gehen die Werte seit der letzten Uebertragung verloren. Ohne SD-Karte bleiben die letzten 2000 im RAM.
 Mehrere gleichzeitig erfasste Fahrzeuge ergeben einen Eintrag.
