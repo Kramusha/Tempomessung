@@ -28,5 +28,6 @@ Messungen ohne Uhrzeit stehen als "unbekannt" in der CSV.
 
 ## Speichern
 
-Ein Eintrag pro Fahrzeug (Spitzenwert ueber 15 km/h), sofort im Flash, alle 15 Minuten auf die SD-Karte.
+Ein Eintrag pro Fahrzeug (Spitzenwert ueber 15 km/h), zuerst im RAM (der Flash wird geschont), alle 15 Minuten auf die SD-Karte.
+Bei Stromausfall gehen die Werte seit der letzten Uebertragung verloren. Ohne SD-Karte bleiben die letzten 2000 im RAM.
 Mehrere gleichzeitig erfasste Fahrzeuge ergeben einen Eintrag.

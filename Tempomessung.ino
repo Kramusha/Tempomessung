@@ -1,4 +1,4 @@
-// Tempomessung v1.0.0
+// Tempomessung v1.0.1
 // ESP32 DevKit (WROOM-32) + HLK-LD2451 + microSD-Modul (SPI), optional DS3231 (I2C)
 //
 // LD2451: VIN->VIN, GND->GND, TX->GPIO16, RX->GPIO17
@@ -7,7 +7,6 @@
 
 #include <WiFi.h>
 #include <WebServer.h>
-#include <LittleFS.h>
 #include <SPI.h>
 #include <SD.h>
 #include <Wire.h>
@@ -24,7 +23,6 @@ const unsigned long FAHRZEUG_ENDE_MS = 2000;    // so lange kein Ziel = Fahrzeug
 const uint8_t RICHTUNG_KOMMT = 0x00;            // laut Protokoll v1.03; falls vertauscht: 0x01
 
 const int PIN_RX = 16, PIN_TX = 17, PIN_SD_CS = 5, PIN_SDA = 21, PIN_SCL = 22;
-const char *PUFFER = "/puffer.csv";             // Flash
 const char *SDDATEI = "/messungen.csv";         // SD-Karte
 
 WebServer server(80);
@@ -36,6 +34,12 @@ int maxKmh = 0;                  // Spitzenwert des laufenden Fahrzeugs
 uint8_t maxRichtung = 0;
 time_t maxZeit = 0;
 String letzteMessung = "noch keine";
+
+// Zwischenspeicher im RAM (Ringpuffer). Bei Stromausfall gehen diese Werte verloren.
+struct Messung { time_t zeit; uint8_t kmh; uint8_t richtung; };
+const int PUFFER_MAX = 2000;
+Messung puffer[PUFFER_MAX];
+int pufferStart = 0, pufferAnzahl = 0;
 
 // ---------- Uhrzeit ----------
 // Die Uhr laeuft in Ortszeit (ohne Zeitzonen-Umrechnung).
@@ -90,20 +94,28 @@ void rtcSchreiben(time_t jetzt) {
 }
 
 // ---------- Speichern ----------
-void speichern() {
+void csvZeile(const Messung &m, char *zeile, size_t groesse) {
   char datum[11] = "unbekannt", uhr[9] = "";
-  if (maxZeit > 0) {
+  if (m.zeit > 0) {
     struct tm t;
-    gmtime_r(&maxZeit, &t);
+    gmtime_r(&m.zeit, &t);
     strftime(datum, sizeof(datum), "%d.%m.%Y", &t);
     strftime(uhr, sizeof(uhr), "%H:%M:%S", &t);
   }
+  snprintf(zeile, groesse, "%s;%s;%d;%s\n", datum, uhr, m.kmh,
+           m.richtung == RICHTUNG_KOMMT ? "kommend" : "entfernend");
+}
+
+void speichern() {
+  if (pufferAnzahl == PUFFER_MAX) {          // voll (SD fehlt): aeltesten Wert verwerfen
+    pufferStart = (pufferStart + 1) % PUFFER_MAX;
+    pufferAnzahl--;
+  }
+  Messung m = { maxZeit, (uint8_t)maxKmh, maxRichtung };
+  puffer[(pufferStart + pufferAnzahl++) % PUFFER_MAX] = m;
   char zeile[64];
-  snprintf(zeile, sizeof(zeile), "%s;%s;%d;%s\n", datum, uhr, maxKmh,
-           maxRichtung == RICHTUNG_KOMMT ? "kommend" : "entfernend");
-  File f = LittleFS.open(PUFFER, "a");
-  if (f) { f.print(zeile); f.close(); }
-  letzteMessung = String(maxKmh) + " km/h " + uhr;
+  csvZeile(m, zeile, sizeof(zeile));
+  letzteMessung = zeile;
   Serial.print(zeile);
 }
 
@@ -113,21 +125,21 @@ bool sdStarten() {
   return sdOk;
 }
 
-// Puffer aus dem Flash an die SD-Datei anhaengen. Geloescht wird nur bei Erfolg.
+// RAM-Puffer an die SD-Datei anhaengen. Entfernt wird nur, was geschrieben wurde.
 void sichereAufSD() {
-  if (!LittleFS.exists(PUFFER) || !sdStarten()) return;
-  File quelle = LittleFS.open(PUFFER, "r");
+  if (pufferAnzahl == 0 || !sdStarten()) return;
   File ziel = SD.open(SDDATEI, FILE_APPEND);
-  bool ok = quelle && ziel;
-  uint8_t block[256];
-  while (ok && quelle.available()) {
-    size_t n = quelle.read(block, sizeof(block));
-    ok = n > 0 && ziel.write(block, n) == n;
+  if (!ziel) { sdOk = false; return; }
+  char zeile[64];
+  while (pufferAnzahl > 0) {
+    csvZeile(puffer[pufferStart], zeile, sizeof(zeile));
+    if (ziel.print(zeile) != strlen(zeile)) { sdOk = false; break; }
+    ziel.flush();
+    if (ziel.getWriteError()) { sdOk = false; break; }
+    pufferStart = (pufferStart + 1) % PUFFER_MAX;
+    pufferAnzahl--;
   }
-  if (quelle) quelle.close();
-  if (ziel) ziel.close();
-  if (ok) LittleFS.remove(PUFFER);
-  else sdOk = false;
+  ziel.close();
 }
 
 // ---------- Radar ----------
@@ -197,6 +209,7 @@ void status() {
   String s = String("Uhrzeit: ") + z +
              "\nSD-Karte: " + (sdOk ? "OK" : "FEHLT / Fehler") +
              "\nRTC: " + (rtcOk ? "OK" : "nicht vorhanden") +
+             "\nNoch nicht auf SD: " + pufferAnzahl +
              "\nLetzte Messung: " + letzteMessung;
   server.send(200, "text/plain; charset=utf-8", s);
 }
@@ -224,7 +237,11 @@ void download() {
   server.send(200, "text/csv; charset=utf-8", "");
   server.sendContent("Datum;Uhrzeit;Geschwindigkeit_kmh;Richtung\n");
   if (sdStarten()) sendeDatei(SD.open(SDDATEI, "r"));
-  sendeDatei(LittleFS.open(PUFFER, "r"));   // noch nicht auf SD uebertragen
+  char zeile[64];                            // noch nicht auf SD uebertragene Werte
+  for (int i = 0; i < pufferAnzahl; i++) {
+    csvZeile(puffer[(pufferStart + i) % PUFFER_MAX], zeile, sizeof(zeile));
+    server.sendContent(zeile);
+  }
   server.sendContent("");
 }
 
@@ -235,11 +252,10 @@ void setup() {
   Serial2.begin(115200, SERIAL_8N1, PIN_RX, PIN_TX);
   Wire.begin(PIN_SDA, PIN_SCL);
   rtcLesen();
-  if (!LittleFS.begin(true)) Serial.println("Flash-Fehler");
   sdStarten();
-  sichereAufSD();                           // Reste von vor einem Stromausfall
   radarEinrichten();
 
+  WiFi.persistent(false);                   // WLAN-Daten nicht in den Flash schreiben
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_SSID, AP_PASS);
   server.on("/", seite);
