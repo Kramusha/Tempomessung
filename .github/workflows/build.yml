@@ -5,11 +5,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { path: Tempomessung }
       - uses: arduino/compile-sketches@v1
         with:
           fqbn: esp32:esp32:esp32
-          sketch-paths: Tempomessung
+          sketch-paths: "."
           libraries: "[]"
           platforms: |
             - name: esp32:esp32
